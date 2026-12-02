@@ -243,3 +243,60 @@ async def test_other_user_cannot_access_attempt(client, registered_user):
         headers=other_headers,
     )
     assert response.status_code == 403
+
+
+async def test_default_daily_limit_blocks_sixth_quiz_of_the_day(client, registered_user):
+    headers, _ = await registered_user("quota-default@example.com")
+    payload = {"topic_text": "Photosynthesis", "question_count": 3}
+    for _ in range(5):
+        response = await client.post("/api/v1/quizzes/generate", json=payload, headers=headers)
+        assert response.status_code == 201
+
+    sixth = await client.post("/api/v1/quizzes/generate", json=payload, headers=headers)
+    assert sixth.status_code == 429
+    assert "Daily" in sixth.json()["message"]
+
+
+async def test_admin_override_raises_daily_limit(client, registered_user, admin_user):
+    headers, _ = await registered_user("quota-raised@example.com")
+    admin_headers, _ = await admin_user("quota-admin1@example.com")
+    me = await client.get("/api/v1/auth/me", headers=headers)
+    user_id = me.json()["data"]["id"]
+
+    patch_response = await client.patch(
+        f"/api/v1/admin/users/{user_id}/quiz-limits",
+        json={"daily_quiz_limit": 6},
+        headers=admin_headers,
+    )
+    assert patch_response.status_code == 200
+
+    payload = {"topic_text": "Photosynthesis", "question_count": 3}
+    for _ in range(6):
+        response = await client.post("/api/v1/quizzes/generate", json=payload, headers=headers)
+        assert response.status_code == 201
+
+    seventh = await client.post("/api/v1/quizzes/generate", json=payload, headers=headers)
+    assert seventh.status_code == 429
+
+
+async def test_admin_override_lowers_daily_limit(client, registered_user, admin_user):
+    headers, _ = await registered_user("quota-lowered@example.com")
+    admin_headers, _ = await admin_user("quota-admin2@example.com")
+    me = await client.get("/api/v1/auth/me", headers=headers)
+    user_id = me.json()["data"]["id"]
+
+    patch_response = await client.patch(
+        f"/api/v1/admin/users/{user_id}/quiz-limits",
+        json={"daily_quiz_limit": 2},
+        headers=admin_headers,
+    )
+    assert patch_response.status_code == 200
+
+    payload = {"topic_text": "Photosynthesis", "question_count": 3}
+    for _ in range(2):
+        response = await client.post("/api/v1/quizzes/generate", json=payload, headers=headers)
+        assert response.status_code == 201
+
+    third = await client.post("/api/v1/quizzes/generate", json=payload, headers=headers)
+    assert third.status_code == 429
+    assert "Daily" in third.json()["message"]

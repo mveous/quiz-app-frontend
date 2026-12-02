@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Enum, String
+from sqlalchemy import Boolean, Enum, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -19,3 +19,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=UserRole.STUDENT,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # NULL means "use the global default" (settings.default_daily_quiz_limit) --
+    # an explicit 0 is a valid override meaning "no quizzes allowed", so
+    # callers must check `is not None`, never a falsy/`or` check.
+    daily_quiz_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)

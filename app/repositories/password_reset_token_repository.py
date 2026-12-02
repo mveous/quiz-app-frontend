@@ -33,3 +33,14 @@ class PasswordResetTokenRepository:
     async def mark_used(self, record: PasswordResetToken) -> None:
         record.used_at = datetime.now(timezone.utc)
         await self._session.flush()
+
+    async def invalidate_all_for_user(self, user_id: uuid.UUID) -> None:
+        result = await self._session.execute(
+            select(PasswordResetToken).where(
+                PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None)
+            )
+        )
+        now = datetime.now(timezone.utc)
+        for record in result.scalars():
+            record.used_at = now
+        await self._session.flush()

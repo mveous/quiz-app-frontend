@@ -9,6 +9,7 @@ from app.core.exceptions import NotFoundError, ValidationFailedError
 from app.models.enums import UserRole
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
+from app.schemas.admin import UpdateUserQuizLimitsIn
 
 
 class AdminService:
@@ -49,6 +50,19 @@ class AdminService:
         await self._session.commit()
         return user
 
+    async def update_quiz_limits(
+        self, user_id: uuid.UUID, data: UpdateUserQuizLimitsIn
+    ) -> User:
+        user = await self.get_user(user_id)
+        # Only fields the admin actually sent are touched; a field can be sent
+        # as explicit `null` to clear an override back to the global default,
+        # which is why this checks `model_fields_set` rather than `is not None`.
+        fields_sent = data.model_fields_set
+        if "daily_quiz_limit" in fields_sent:
+            user.daily_quiz_limit = data.daily_quiz_limit
+        await self._session.commit()
+        return user
+
     async def get_system_health(self) -> dict:
         database_ok = await self._check_database()
         redis_ok = await self._check_redis()
@@ -56,6 +70,7 @@ class AdminService:
             "database": database_ok,
             "redis": redis_ok,
             "ai_provider": settings.ai_provider,
+            "quiz_generation_provider": settings.quiz_generation_provider,
         }
 
     async def _check_database(self) -> bool:

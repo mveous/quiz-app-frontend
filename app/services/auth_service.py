@@ -85,6 +85,10 @@ class AuthService:
             # Never reveal whether an account exists for this email.
             return
 
+        # A fresh request supersedes any still-outstanding link from an earlier
+        # request -- at most one reset token is ever valid for a user at a time.
+        await self._password_reset_tokens.invalidate_all_for_user(user.id)
+
         raw_token = generate_secure_token()
         expires_at = datetime.now(timezone.utc) + timedelta(
             minutes=settings.password_reset_token_expire_minutes
@@ -106,6 +110,10 @@ class AuthService:
 
         user.password_hash = hash_password(new_password)
         await self._password_reset_tokens.mark_used(record)
+        # Close off any other still-unexpired reset link issued before this one
+        # (e.g. from a resend) so it can't be used after the password already
+        # changed.
+        await self._password_reset_tokens.invalidate_all_for_user(user.id)
         await self._refresh_tokens.revoke_all_for_user(user.id)
         await self._session.commit()
 

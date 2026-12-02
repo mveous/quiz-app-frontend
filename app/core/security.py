@@ -3,13 +3,43 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from functools import lru_cache
 
+from cryptography.fernet import Fernet, InvalidToken
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
 from app.core.config import settings
 
 _pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+class DecryptionError(Exception):
+    """Raised when a stored secret cannot be decrypted (wrong/rotated key, corruption)."""
+
+
+@lru_cache
+def _fernet() -> Fernet:
+    return Fernet(settings.ai_provider_encryption_key.encode("utf-8"))
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypt a credential (e.g. a third-party AI provider API key) for storage at rest."""
+    return _fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    try:
+        return _fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidToken as exc:
+        raise DecryptionError("Stored credential could not be decrypted") from exc
+
+
+def mask_secret(plaintext: str) -> str:
+    """Non-secret display hint for the admin UI, e.g. '****7KpQ'."""
+    if len(plaintext) <= 4:
+        return "****"
+    return f"****{plaintext[-4:]}"
 
 
 class TokenType(str, Enum):

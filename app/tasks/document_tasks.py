@@ -8,6 +8,7 @@ from app.models.document import Document
 from app.models.enums import DocumentStatus
 from app.services.ai.factory import get_ai_provider
 from app.services.ai.ingestion_service import IngestionService
+from app.utils.error_sanitizer import sanitize_task_error
 
 logger = logging.getLogger("mveousquiz.tasks")
 
@@ -34,6 +35,6 @@ async def _ingest_document(document_id: uuid.UUID) -> None:
         except Exception as exc:  # noqa: BLE001 - task boundary: persist failure, keep worker alive
             logger.exception("Document ingestion failed for %s", document_id)
             document.status = DocumentStatus.FAILED
-            document.error_message = str(exc)[:1000]
+            document.error_message = sanitize_task_error(exc)
 
         await session.commit()

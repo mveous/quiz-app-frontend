@@ -1,9 +1,11 @@
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.celery_app import celery_app
-from app.core.exceptions import ForbiddenError, NotFoundError, ValidationFailedError
+from app.core.config import settings
+from app.core.exceptions import ForbiddenError, NotFoundError, QuotaExceededError, ValidationFailedError
 from app.models.enums import QuizSourceType, QuizStatus
 from app.models.quiz import Quiz
 from app.models.user import User
@@ -17,6 +19,8 @@ class QuizService:
         self._quizzes = QuizRepository(session)
 
     async def create_quiz(self, user: User, data: QuizGenerateRequest) -> Quiz:
+        await self._enforce_generation_quota(user)
+
         source_type = QuizSourceType.TEXT if data.source_text else QuizSourceType.TOPIC
         source_ref = data.source_text or data.topic_text
         title = (data.topic_text or (data.source_text or "")[:60]).strip() or "Practice Quiz"
@@ -40,6 +44,24 @@ class QuizService:
 
         celery_app.send_task("quizzes.generate", args=[str(quiz.id)])
         return quiz
+
+    async def _enforce_generation_quota(self, user: User) -> None:
+        """NULL on the user means "use the global default"; an explicit 0
+        override means "no quizzes allowed", so this is `is not None`, never
+        a falsy/`or` check."""
+        daily_limit = (
+            user.daily_quiz_limit
+            if user.daily_quiz_limit is not None
+            else settings.default_daily_quiz_limit
+        )
+
+        start_of_day = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        daily_count = await self._quizzes.count_for_owner_since(user.id, start_of_day)
+        if daily_count >= daily_limit:
+            raise QuotaExceededError(
+                f"Daily quiz generation limit reached ({daily_limit}/{daily_limit}). "
+                "Try again tomorrow."
+            )
 
     async def retry_quiz(self, user: User, quiz_id: uuid.UUID) -> Quiz:
         quiz = await self.get_quiz_for_user(user, quiz_id)

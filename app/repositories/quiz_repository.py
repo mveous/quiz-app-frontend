@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.quiz import Question, QuestionOption, Quiz
@@ -27,6 +28,14 @@ class QuizRepository:
             .limit(limit)
         )
         return list(result.scalars().all())
+
+    async def count_for_owner_since(self, owner_user_id: uuid.UUID, since: datetime) -> int:
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(Quiz)
+            .where(Quiz.owner_user_id == owner_user_id, Quiz.created_at >= since)
+        )
+        return result.scalar_one()
 
     async def delete_questions(self, quiz_id: uuid.UUID) -> None:
         await self._session.execute(delete(Question).where(Question.quiz_id == quiz_id))

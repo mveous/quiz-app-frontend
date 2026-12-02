@@ -41,6 +41,10 @@ class ConflictError(AppException):
     status_code = status.HTTP_409_CONFLICT
 
 
+class QuotaExceededError(AppException):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppException)
     async def app_exception_handler(request: Request, exc: AppException) -> JSONResponse:

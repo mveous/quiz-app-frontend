@@ -7,6 +7,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationFailedError
+from app.models.ai_usage_log import AIUsageLog
 from app.models.enums import QuestionType
 from app.models.quiz import Question, QuestionOption, Quiz
 from app.schemas.ai_generation import GeneratedQuestion
@@ -34,6 +35,24 @@ _MAX_GENERATION_ATTEMPTS = 2
 # distribution measurably reduces hallucinated facts and answer-key mistakes.
 _GENERATION_TEMPERATURE = 0.3
 
+# The provider-interface default (2048) is sized for a short free-form answer,
+# not a multi-question JSON payload -- a real response (question text,
+# 4 options, and an explanation quoting source material per question) runs
+# well over 1000 tokens per question once JSON punctuation/formatting is
+# counted. Under-budgeting truncates the response mid-question, which fails
+# JSON parsing and surfaces to the user as "AI provider returned an invalid
+# quiz payload" even though the provider itself succeeded. Scale the budget
+# with how many questions were actually asked for, capped at a ceiling most
+# providers' APIs accept (very large question counts may still need a manual
+# provider-side limit increase).
+_MAX_QUIZ_GENERATION_TOKENS = 8192
+_TOKENS_PER_QUESTION = 1400
+_BASE_GENERATION_TOKENS = 1000
+
+
+def _max_tokens_for(question_count: int) -> int:
+    return min(_MAX_QUIZ_GENERATION_TOKENS, _BASE_GENERATION_TOKENS + _TOKENS_PER_QUESTION * question_count)
+
 
 class QuizGenerationService:
     def __init__(self, session: AsyncSession, provider: AIProvider) -> None:
@@ -57,11 +76,13 @@ class QuizGenerationService:
         for attempt in range(1, _MAX_GENERATION_ATTEMPTS + 1):
             raw_output = await self._provider.generate(
                 prompt,
+                max_tokens=_max_tokens_for(quiz.question_count),
                 temperature=_GENERATION_TEMPERATURE,
                 response_schema=response_schema,
             )
             try:
                 questions = self._parse_and_validate(raw_output)
+                self._record_usage(quiz)
                 break
             except ValidationFailedError as exc:
                 last_error = exc
@@ -101,6 +122,21 @@ class QuizGenerationService:
                     )
                 )
         await self._session.flush()
+
+    def _record_usage(self, quiz: Quiz) -> None:
+        provider_key = getattr(self._provider, "last_provider_key", None) or "static-default"
+        usage = getattr(self._provider, "last_usage", None) or {}
+        self._session.add(
+            AIUsageLog(
+                user_id=quiz.owner_user_id,
+                quiz_id=quiz.id,
+                provider=provider_key,
+                model=usage.get("model") or "unknown",
+                prompt_tokens=usage.get("prompt_tokens"),
+                completion_tokens=usage.get("completion_tokens"),
+                total_tokens=usage.get("total_tokens"),
+            )
+        )
 
     async def _gather_context(self, quiz: Quiz) -> list[str]:
         topic = quiz.source_ref or quiz.title

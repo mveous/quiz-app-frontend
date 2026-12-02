@@ -1,3 +1,5 @@
+from app.models.ai_provider_config import AIProviderConfig
+from app.models.ai_usage_log import AIUsageLog
 from app.models.attempt import AttemptAnswer, QuizAttempt
 from app.models.auth import PasswordResetToken, RefreshToken
 from app.models.document import Document, DocumentChunk
@@ -9,6 +11,8 @@ __all__ = [
     "User",
     "RefreshToken",
     "PasswordResetToken",
+    "AIProviderConfig",
+    "AIUsageLog",
     "Country",
     "Subject",
     "Topic",
